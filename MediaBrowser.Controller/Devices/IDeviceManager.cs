@@ -31,6 +31,16 @@ public interface IDeviceManager
     Task<Device> CreateDevice(Device device);
 
     /// <summary>
+    /// Links a device id sent by a client to the device its access token belongs to.
+    /// </summary>
+    /// <remarks>
+    /// Some clients, such as Jellyfin for Android TV, log in with a different device id than they use afterwards.
+    /// </remarks>
+    /// <param name="deviceId">The device id sent by the client.</param>
+    /// <param name="device">The device the access token belongs to.</param>
+    void LinkDeviceId(string deviceId, Device device);
+
+    /// <summary>
     /// Saves the capabilities.
     /// </summary>
     /// <param name="deviceId">The device id.</param>
