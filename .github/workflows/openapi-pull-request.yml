@@ -1,6 +1,8 @@
 name: OpenAPI Check
 on:
   pull_request:
+    paths-ignore:
+      - 'jellyfin-web/**'
 
 jobs:
   ancestor:

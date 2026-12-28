@@ -3,10 +3,14 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - 'jellyfin-web/**'
   # Run tests against the forked branch, but
   # do not allow access to secrets
   # https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#workflows-in-forked-repositories
   pull_request:
+    paths-ignore:
+      - 'jellyfin-web/**'
 
 env:
   SDK_VERSION: "11.0.x"

@@ -21,3 +21,6 @@ config.json
 
 # environment related
 .envrc
+
+# the server's Backup*/ rule matches these on case-insensitive file systems
+!backups/

@@ -1,6 +1,8 @@
 ﻿name: ABI Compatibility
 on:
   pull_request:
+    paths-ignore:
+      - 'jellyfin-web/**'
 
 permissions: {}
 

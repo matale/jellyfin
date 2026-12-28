@@ -74,13 +74,13 @@ git clone https://github.com/jellyfin/jellyfin.git
 
 ### Installing the Web Client
 
-The server is configured to host the static files required for the [web client](https://github.com/jellyfin/jellyfin-web) in addition to serving the backend by default. Before you can run the server, you will need to get a copy of the web client since they are not included in this repository directly.
+The server is configured to host the static files required for the [web client](jellyfin-web) in addition to serving the backend by default. Its source is in the `jellyfin-web` directory of this repository, but you need to build it before you can run the server.
 
 Note that it is recommended for development to [host the web client separately](#hosting-the-web-client-separately) from the web server with some additional configuration, in which case you can skip this step.
 
 There are two options to get the files for the web client.
 
-1. Build them from source following the instructions on the [jellyfin-web repository](https://github.com/jellyfin/jellyfin-web)
+1. Build them from source by running `npm ci` and `npm run build:production` in `jellyfin-web`, which writes them to `jellyfin-web/dist`. See the [web client README](jellyfin-web/README.md) for details
 2. Get the pre-built files from an existing installation of the server. For example, with a Windows server installation the client files are located at `C:\Program Files\Jellyfin\Server\jellyfin-web`
 
 ### Running The Server
@@ -105,7 +105,7 @@ To run the server from the command line you can use the `dotnet run` command. Th
 
 ```bash
 cd jellyfin                          # Move into the repository directory
-dotnet run --project Jellyfin.Server --webdir /absolute/path/to/jellyfin-web/dist # Run the server startup project
+dotnet run --project Jellyfin.Server --webdir "$PWD/jellyfin-web/dist" # Run the server startup project
 ```
 
 A second option is to build the project and then run the resulting executable file directly. When running the executable directly you can easily add command line options. Add the `--help` flag to list details on all the supported command line options.
@@ -163,7 +163,7 @@ The following sections describe some more advanced scenarios for running the ser
 
 #### Hosting The Web Client Separately
 
-It is not necessary to host the frontend web client as part of the backend server. Hosting these two components separately may be useful for frontend developers who would prefer to host the client in a separate webpack development server for a tighter development loop. See the [jellyfin-web](https://github.com/jellyfin/jellyfin-web#getting-started) repo for instructions on how to do this.
+It is not necessary to host the frontend web client as part of the backend server. Hosting these two components separately may be useful for frontend developers who would prefer to host the client in a separate webpack development server for a tighter development loop. See the [web client README](jellyfin-web/README.md#getting-started) for instructions on how to do this.
 
 To instruct the server not to host the web content, there is a `nowebclient` configuration flag that must be set. This can be specified using the command line
 switch `--nowebclient` or the environment variable `JELLYFIN_HOSTWEBCLIENT=false`.
