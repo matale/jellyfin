@@ -136,13 +136,20 @@ public class MediaInfoController : BaseJellyfinApiController
         var profile = playbackInfoDto?.DeviceProfile;
         _logger.LogDebug("GetPostedPlaybackInfo profile: {@Profile}", profile);
 
+        var deviceId = User.GetDeviceId();
         if (profile is null)
         {
-            var caps = _deviceManager.GetCapabilities(User.GetDeviceId());
+            var caps = _deviceManager.GetCapabilities(deviceId);
             if (caps is not null)
             {
                 profile = caps.DeviceProfile;
             }
+        }
+
+        // Record the profile actually used, including one taken from the reported capabilities.
+        if (profile is not null && !string.IsNullOrEmpty(deviceId))
+        {
+            await _deviceManager.SavePlaybackDeviceProfile(deviceId, profile).ConfigureAwait(false);
         }
 
         // Copy params from posted body
@@ -285,6 +292,13 @@ public class MediaInfoController : BaseJellyfinApiController
     {
         userId ??= openLiveStreamDto?.UserId;
         userId = RequestHelpers.GetUserId(User, userId);
+
+        var deviceId = User.GetDeviceId();
+        if (openLiveStreamDto?.DeviceProfile is not null && !string.IsNullOrEmpty(deviceId))
+        {
+            await _deviceManager.SavePlaybackDeviceProfile(deviceId, openLiveStreamDto.DeviceProfile).ConfigureAwait(false);
+        }
+
         var request = new LiveStreamRequest
         {
             OpenToken = openToken ?? openLiveStreamDto?.OpenToken,
