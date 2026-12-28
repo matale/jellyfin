@@ -34,6 +34,7 @@ namespace Jellyfin.Server.Implementations.Devices
         private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
         private readonly IUserManager _userManager;
         private readonly ConcurrentDictionary<string, ClientCapabilities> _capabilitiesMap = new();
+        private readonly ConcurrentDictionary<string, int> _linkedDeviceIds = new();
         private readonly ConcurrentDictionary<int, Device> _devices;
         private readonly ConcurrentDictionary<string, DeviceOptions> _deviceOptions;
 
@@ -69,6 +70,10 @@ namespace Jellyfin.Server.Implementations.Devices
         public event EventHandler<GenericEventArgs<Tuple<string, DeviceOptions>>>? DeviceOptionsUpdated;
 
         /// <inheritdoc />
+        public void LinkDeviceId(string deviceId, Device device)
+            => _linkedDeviceIds[deviceId] = device.Id;
+
+        /// <inheritdoc />
         public void SaveCapabilities(string deviceId, ClientCapabilities capabilities)
         {
             _capabilitiesMap[deviceId] = capabilities;
@@ -80,9 +85,10 @@ namespace Jellyfin.Server.Implementations.Devices
                 return;
             }
 
+            var ids = devices.Select(d => d.Id).ToArray();
             using var dbContext = _dbProvider.CreateDbContext();
             dbContext.Devices
-                .Where(d => d.DeviceId == deviceId)
+                .Where(d => ids.Contains(d.Id))
                 .ExecuteUpdate(s => s.SetProperty(d => d.Capabilities, json));
 
             foreach (var device in devices)
@@ -101,11 +107,12 @@ namespace Jellyfin.Server.Implementations.Devices
                 return;
             }
 
+            var ids = devices.Select(d => d.Id).ToArray();
             var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
             await using (dbContext.ConfigureAwait(false))
             {
                 await dbContext.Devices
-                    .Where(d => d.DeviceId == deviceId)
+                    .Where(d => ids.Contains(d.Id))
                     .ExecuteUpdateAsync(s => s.SetProperty(d => d.PlaybackDeviceProfile, json))
                     .ConfigureAwait(false);
             }
@@ -275,6 +282,11 @@ namespace Jellyfin.Server.Implementations.Devices
         public async Task DeleteDevice(Device device)
         {
             _devices.TryRemove(device.Id, out _);
+            foreach (var link in _linkedDeviceIds.Where(l => l.Value == device.Id))
+            {
+                _linkedDeviceIds.TryRemove(link);
+            }
+
             var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
             await using (dbContext.ConfigureAwait(false))
             {
@@ -315,9 +327,13 @@ namespace Jellyfin.Server.Implementations.Devices
 
         // Only cached devices whose stored value differs need a database write.
         private List<Device> GetDevicesToUpdate(string deviceId, Func<Device, string?> getValue, string value)
-            => _devices.Values
-                .Where(d => d.DeviceId == deviceId && !string.Equals(getValue(d), value, StringComparison.Ordinal))
+        {
+            int? linkedId = _linkedDeviceIds.TryGetValue(deviceId, out var id) ? id : null;
+
+            return _devices.Values
+                .Where(d => (d.DeviceId == deviceId || d.Id == linkedId) && !string.Equals(getValue(d), value, StringComparison.Ordinal))
                 .ToList();
+        }
 
         private DeviceInfo ToDeviceInfo(Device authInfo, DeviceOptions? options = null)
         {

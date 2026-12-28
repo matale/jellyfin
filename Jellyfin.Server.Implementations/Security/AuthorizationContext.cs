@@ -148,6 +148,13 @@ namespace Jellyfin.Server.Implementations.Security
                         authInfo.DeviceId = device.DeviceId;
                     }
 
+                    // The client check excludes casting devices, which share the token of the app that started them.
+                    if (!string.Equals(authInfo.DeviceId, device.DeviceId, StringComparison.Ordinal)
+                        && string.Equals(authInfo.Client, device.AppName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _deviceManager.LinkDeviceId(authInfo.DeviceId, device);
+                    }
+
                     // Temporary. TODO - allow clients to specify that the token has been shared with a casting device
                     var allowTokenInfoUpdate = !authInfo.Client.Contains("chromecast", StringComparison.OrdinalIgnoreCase);
 
