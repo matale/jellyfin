@@ -149,6 +149,26 @@ public sealed class TranscodingJob : IDisposable
     public TranscodingSegmentCleaner? TranscodingSegmentCleaner { get; set; }
 
     /// <summary>
+    /// Gets or sets the cached run this job writes to, if its output is kept.
+    /// </summary>
+    public CachedTranscodeRun? CachedRun { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether no client is waiting for this job.
+    /// </summary>
+    public bool IsBackground { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the job encodes video, as opposed to copying it.
+    /// </summary>
+    public bool IsVideoEncode { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the job was asked to stop before reaching the end.
+    /// </summary>
+    public bool IsStopRequested { get; private set; }
+
+    /// <summary>
     /// Gets or sets last ping date.
     /// </summary>
     public DateTime LastPingDate { get; set; }
@@ -297,6 +317,7 @@ public sealed class TranscodingJob : IDisposable
     {
         lock (_processLock)
         {
+            IsStopRequested = true;
 #pragma warning disable CA1849 // Can't await in lock block
             TranscodingThrottler?.Stop().GetAwaiter().GetResult();
             TranscodingSegmentCleaner?.Stop();

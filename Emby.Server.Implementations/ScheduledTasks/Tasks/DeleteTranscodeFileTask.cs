@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.IO;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Tasks;
@@ -21,6 +23,7 @@ public class DeleteTranscodeFileTask : IScheduledTask, IConfigurableScheduledTas
     private readonly IConfigurationManager _configurationManager;
     private readonly IFileSystem _fileSystem;
     private readonly ILocalizationManager _localization;
+    private readonly ITranscodeCache _transcodeCache;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DeleteTranscodeFileTask"/> class.
@@ -29,16 +32,19 @@ public class DeleteTranscodeFileTask : IScheduledTask, IConfigurableScheduledTas
     /// <param name="fileSystem">Instance of the <see cref="IFileSystem"/> interface.</param>
     /// <param name="configurationManager">Instance of the <see cref="IConfigurationManager"/> interface.</param>
     /// <param name="localization">Instance of the <see cref="ILocalizationManager"/> interface.</param>
+    /// <param name="transcodeCache">Instance of the <see cref="ITranscodeCache"/> interface.</param>
     public DeleteTranscodeFileTask(
         ILogger<DeleteTranscodeFileTask> logger,
         IFileSystem fileSystem,
         IConfigurationManager configurationManager,
-        ILocalizationManager localization)
+        ILocalizationManager localization,
+        ITranscodeCache transcodeCache)
     {
         _logger = logger;
         _fileSystem = fileSystem;
         _configurationManager = configurationManager;
         _localization = localization;
+        _transcodeCache = transcodeCache;
     }
 
     /// <inheritdoc />
@@ -99,6 +105,7 @@ public class DeleteTranscodeFileTask : IScheduledTask, IConfigurableScheduledTas
     {
         var filesToDelete = _fileSystem.GetFiles(directory, true)
             .Where(f => _fileSystem.GetLastWriteTimeUtc(f) < minDateModified)
+            .Where(f => !f.FullName.StartsWith(_transcodeCache.RootPath + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .ToList();
 
         var index = 0;
@@ -117,7 +124,18 @@ public class DeleteTranscodeFileTask : IScheduledTask, IConfigurableScheduledTas
             index++;
         }
 
-        FileSystemHelper.DeleteEmptyFolders(_fileSystem, directory, _logger);
+        // Cached transcodes have their own cleanup, and a folder without files may be about to be written to
+        foreach (var folder in _fileSystem.GetDirectoryPaths(directory))
+        {
+            if (!string.Equals(Path.GetFullPath(folder), _transcodeCache.RootPath, StringComparison.Ordinal))
+            {
+                FileSystemHelper.DeleteEmptyFolders(_fileSystem, folder, _logger);
+                if (!_fileSystem.GetFileSystemEntryPaths(folder).Any())
+                {
+                    Directory.Delete(folder, false);
+                }
+            }
+        }
 
         progress.Report(100);
     }

@@ -25,6 +25,9 @@ public class EncodingOptions
         ThrottleDelaySeconds = 180;
         EnableSegmentDeletion = false;
         SegmentKeepSeconds = 720;
+        EnableTranscodeCache = true;
+        TranscodeCacheRetentionDays = 7;
+        TranscodeCacheMaxSizeGb = 50;
         EncodingThreadCount = -1;
         // This is a DRM device that is almost guaranteed to be there on every intel platform,
         // plus it's the default one in ffmpeg if you don't specify anything
@@ -124,6 +127,21 @@ public class EncodingOptions
     /// Gets or sets seconds for which segments should be kept before being deleted.
     /// </summary>
     public int SegmentKeepSeconds { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether video transcodes are continued after playback stops and kept for later.
+    /// </summary>
+    public bool EnableTranscodeCache { get; set; }
+
+    /// <summary>
+    /// Gets or sets the number of days after which unused cached transcodes are deleted.
+    /// </summary>
+    public int TranscodeCacheRetentionDays { get; set; }
+
+    /// <summary>
+    /// Gets or sets the maximum size of the cached transcodes in GB. Zero means no limit.
+    /// </summary>
+    public int TranscodeCacheMaxSizeGb { get; set; }
 
     /// <summary>
     /// Gets or sets the hardware acceleration type.

@@ -105,6 +105,8 @@
     "TaskUpdatePlugins": "Update Plugins",
     "TaskUpdatePluginsDescription": "Downloads and installs updates for plugins that are configured to update automatically.",
     "TaskCleanTranscode": "Clean Transcode Directory",
+    "TaskCleanTranscodeCache": "Clean Cached Transcodes",
+    "TaskCleanTranscodeCacheDescription": "Deletes cached transcodes that have not been used for a while or exceed the size limit.",
     "TaskCleanTranscodeDescription": "Deletes transcode files more than one day old.",
     "TaskRefreshChannels": "Refresh Channels",
     "TaskRefreshChannelsDescription": "Refreshes internet channel information.",

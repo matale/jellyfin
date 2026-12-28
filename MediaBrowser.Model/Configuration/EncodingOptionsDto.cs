@@ -71,6 +71,21 @@ public class EncodingOptionsDto
     public int SegmentKeepSeconds { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether video transcodes are continued after playback stops and kept for later.
+    /// </summary>
+    public bool EnableTranscodeCache { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the number of days after which unused cached transcodes are deleted.
+    /// </summary>
+    public int TranscodeCacheRetentionDays { get; set; } = 7;
+
+    /// <summary>
+    /// Gets or sets the maximum size of the cached transcodes in GB. Zero means no limit.
+    /// </summary>
+    public int TranscodeCacheMaxSizeGb { get; set; } = 50;
+
+    /// <summary>
     /// Gets or sets the hardware acceleration type.
     /// </summary>
     public HardwareAccelerationType HardwareAccelerationType { get; set; }

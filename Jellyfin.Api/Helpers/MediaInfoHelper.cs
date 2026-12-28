@@ -45,6 +45,7 @@ public class MediaInfoHelper
     private readonly INetworkManager _networkManager;
     private readonly IDeviceManager _deviceManager;
     private readonly IServerApplicationHost _appHost;
+    private readonly ITranscodeCache _transcodeCache;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaInfoHelper"/> class.
@@ -58,6 +59,7 @@ public class MediaInfoHelper
     /// <param name="networkManager">Instance of the <see cref="INetworkManager"/> interface.</param>
     /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
     /// <param name="appHost">Instance of the <see cref="IServerApplicationHost"/> interface.</param>
+    /// <param name="transcodeCache">Instance of the <see cref="ITranscodeCache"/> interface.</param>
     public MediaInfoHelper(
         IUserManager userManager,
         ILibraryManager libraryManager,
@@ -67,7 +69,8 @@ public class MediaInfoHelper
         ILogger<MediaInfoHelper> logger,
         INetworkManager networkManager,
         IDeviceManager deviceManager,
-        IServerApplicationHost appHost)
+        IServerApplicationHost appHost,
+        ITranscodeCache transcodeCache)
     {
         _userManager = userManager;
         _libraryManager = libraryManager;
@@ -78,6 +81,7 @@ public class MediaInfoHelper
         _networkManager = networkManager;
         _deviceManager = deviceManager;
         _appHost = appHost;
+        _transcodeCache = transcodeCache;
     }
 
     /// <summary>
@@ -339,6 +343,8 @@ public class MediaInfoHelper
                     }
                 }
             }
+
+            ReuseCachedBitrate(item, mediaSource, streamInfo);
 
             // Do this after the above so that StartPositionTicks is set
             // The token must not be null
@@ -622,5 +628,29 @@ public class MediaInfoHelper
         }
 
         return prefix + relativePath;
+    }
+
+    /// <summary>
+    /// The bitrate detected by clients varies, which must not lead to a new transcode every time.
+    /// </summary>
+    private void ReuseCachedBitrate(BaseItem item, MediaSourceInfo mediaSource, StreamInfo streamInfo)
+    {
+        if (streamInfo.SubProtocol != MediaStreamProtocol.hls
+            || streamInfo.VideoBitrate is not { } bitrate
+            || string.IsNullOrEmpty(mediaSource.TranscodingUrl))
+        {
+            return;
+        }
+
+        var query = mediaSource.TranscodingUrl[(mediaSource.TranscodingUrl.IndexOf('?', StringComparison.Ordinal) + 1)..];
+        var cachedBitrate = _transcodeCache.FindReusableVideoBitrate(item.Id, CachedHlsTranscoder.GetSignature(query), bitrate);
+        if (cachedBitrate is not null && cachedBitrate != bitrate)
+        {
+            streamInfo.VideoBitrate = cachedBitrate;
+            mediaSource.TranscodingUrl = mediaSource.TranscodingUrl.Replace(
+                "&VideoBitrate=" + bitrate.ToString(CultureInfo.InvariantCulture) + "&",
+                "&VideoBitrate=" + cachedBitrate.Value.ToString(CultureInfo.InvariantCulture) + "&",
+                StringComparison.Ordinal);
+        }
     }
 }

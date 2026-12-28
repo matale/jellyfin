@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Controllers;
+using Jellyfin.Api.Helpers;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -36,7 +37,7 @@ namespace Jellyfin.Api.Tests.Controllers
                 Hdr10PlusPresentFlag = hdr10Plus
             };
 
-            Assert.Equal(expected, DynamicHlsController.GetDolbyVisionHevcCodecTag(stream));
+            Assert.Equal(expected, HlsCommandLineBuilder.GetDolbyVisionHevcCodecTag(stream));
         }
 
         [Theory]

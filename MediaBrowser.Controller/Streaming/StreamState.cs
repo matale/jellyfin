@@ -143,6 +143,16 @@ public class StreamState : EncodingJobInfo, IDisposable
     /// </summary>
     public TranscodingJob? TranscodingJob { get; set; }
 
+    /// <summary>
+    /// Gets or sets the cached run to write to, if the output is to be kept.
+    /// </summary>
+    public CachedTranscodeRun? CachedRun { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether no client is waiting for the transcode.
+    /// </summary>
+    public bool IsBackground { get; set; }
+
     /// <inheritdoc />
     public void Dispose()
     {

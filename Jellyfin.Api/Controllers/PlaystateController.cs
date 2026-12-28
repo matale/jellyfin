@@ -33,6 +33,7 @@ public class PlaystateController : BaseJellyfinApiController
     private readonly ISessionManager _sessionManager;
     private readonly ILogger<PlaystateController> _logger;
     private readonly ITranscodeManager _transcodeManager;
+    private readonly ITranscodeCache _transcodeCache;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PlaystateController"/> class.
@@ -43,13 +44,15 @@ public class PlaystateController : BaseJellyfinApiController
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     /// <param name="loggerFactory">Instance of the <see cref="ILoggerFactory"/> interface.</param>
     /// <param name="transcodeManager">Instance of the <see cref="ITranscodeManager"/> interface.</param>
+    /// <param name="transcodeCache">Instance of the <see cref="ITranscodeCache"/> interface.</param>
     public PlaystateController(
         IUserManager userManager,
         IUserDataManager userDataRepository,
         ILibraryManager libraryManager,
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
-        ITranscodeManager transcodeManager)
+        ITranscodeManager transcodeManager,
+        ITranscodeCache transcodeCache)
     {
         _userManager = userManager;
         _userDataRepository = userDataRepository;
@@ -58,6 +61,7 @@ public class PlaystateController : BaseJellyfinApiController
         _logger = loggerFactory.CreateLogger<PlaystateController>();
 
         _transcodeManager = transcodeManager;
+        _transcodeCache = transcodeCache;
     }
 
     /// <summary>
@@ -251,7 +255,7 @@ public class PlaystateController : BaseJellyfinApiController
         _logger.LogDebug("ReportPlaybackStopped PlaySessionId: {0}", playbackStopInfo.PlaySessionId ?? string.Empty);
         if (!string.IsNullOrWhiteSpace(playbackStopInfo.PlaySessionId))
         {
-            await _transcodeManager.KillTranscodingJobs(User.GetDeviceId()!, playbackStopInfo.PlaySessionId, s => true).ConfigureAwait(false);
+            await _transcodeManager.OnPlaybackStopped(User.GetDeviceId()!, playbackStopInfo.PlaySessionId, playbackStopInfo.PositionTicks).ConfigureAwait(false);
         }
 
         playbackStopInfo.SessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
@@ -286,7 +290,7 @@ public class PlaystateController : BaseJellyfinApiController
         if (method == PlayMethod.Transcode)
         {
             var job = string.IsNullOrWhiteSpace(playSessionId) ? null : _transcodeManager.GetTranscodingJob(playSessionId);
-            if (job is null)
+            if (job is null && (string.IsNullOrWhiteSpace(playSessionId) || !_transcodeCache.HasSession(playSessionId)))
             {
                 return PlayMethod.DirectPlay;
             }

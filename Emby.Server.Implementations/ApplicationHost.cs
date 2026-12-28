@@ -627,7 +627,10 @@ namespace Emby.Server.Implementations
 
             serviceCollection.AddSingleton<IAttachmentExtractor, MediaBrowser.MediaEncoding.Attachments.AttachmentExtractor>();
 
+            serviceCollection.AddSingleton<ITranscodeCache, TranscodeCache>();
             serviceCollection.AddSingleton<ITranscodeManager, TranscodeManager>();
+            serviceCollection.AddSingleton<HlsCommandLineBuilder>();
+            serviceCollection.AddSingleton<CachedHlsTranscoder>();
             serviceCollection.AddScoped<MediaInfoHelper>();
             serviceCollection.AddScoped<AudioHelper>();
             serviceCollection.AddScoped<DynamicHlsHelper>();

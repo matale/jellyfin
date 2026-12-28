@@ -43,6 +43,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IMediaSourceManager _mediaSourceManager;
     private readonly IAttachmentExtractor _attachmentExtractor;
+    private readonly ITranscodeCache _transcodeCache;
 
     private readonly List<TranscodingJob> _activeTranscodingJobs = new();
     private readonly AsyncKeyedLocker<string> _transcodingLocks = new(o =>
@@ -52,6 +53,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     });
 
     private readonly Version _maxFFmpegCkeyPauseSupported = new Version(6, 1);
+
+    private int _startingForegroundEncodes;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TranscodeManager"/> class.
@@ -66,6 +69,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     /// <param name="mediaEncoder">The <see cref="IMediaEncoder"/>.</param>
     /// <param name="mediaSourceManager">The <see cref="IMediaSourceManager"/>.</param>
     /// <param name="attachmentExtractor">The <see cref="IAttachmentExtractor"/>.</param>
+    /// <param name="transcodeCache">The <see cref="ITranscodeCache"/>.</param>
     public TranscodeManager(
         ILoggerFactory loggerFactory,
         IFileSystem fileSystem,
@@ -76,7 +80,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         EncodingHelper encodingHelper,
         IMediaEncoder mediaEncoder,
         IMediaSourceManager mediaSourceManager,
-        IAttachmentExtractor attachmentExtractor)
+        IAttachmentExtractor attachmentExtractor,
+        ITranscodeCache transcodeCache)
     {
         _loggerFactory = loggerFactory;
         _fileSystem = fileSystem;
@@ -88,6 +93,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         _mediaEncoder = mediaEncoder;
         _mediaSourceManager = mediaSourceManager;
         _attachmentExtractor = attachmentExtractor;
+        _transcodeCache = transcodeCache;
 
         _logger = loggerFactory.CreateLogger<TranscodeManager>();
         DeleteEncodedMediaCache();
@@ -119,6 +125,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(playSessionId);
 
         _logger.LogDebug("PingTranscodingJob PlaySessionId={0} isUsedPaused: {1}", playSessionId, isUserPaused);
+
+        _transcodeCache.PingSession(playSessionId);
 
         List<TranscodingJob> jobs;
 
@@ -184,6 +192,12 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             }
         }
 
+        if (job.CachedRun is not null)
+        {
+            await ReleaseCachedJob(job, null, false).ConfigureAwait(false);
+            return;
+        }
+
         _logger.LogInformation("Transcoding kill timer stopped for JobId {0} PlaySessionId {1}. Killing transcoding", job.Id, job.PlaySessionId);
 
         await KillTranscodingJob(job, true, path => true).ConfigureAwait(false);
@@ -192,26 +206,152 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     /// <inheritdoc />
     public Task KillTranscodingJobs(string deviceId, string? playSessionId, Func<string, bool> deleteFiles)
     {
+        if (!string.IsNullOrWhiteSpace(playSessionId))
+        {
+            _transcodeCache.CancelSession(playSessionId);
+        }
+
+        return Task.WhenAll(GetSessionJobs(deviceId, playSessionId).Select(job => job.CachedRun is null
+            ? KillTranscodingJob(job, false, deleteFiles)
+            : StopUnlessShared(job)));
+    }
+
+    /// <inheritdoc />
+    public Task OnPlaybackStopped(string deviceId, string playSessionId, long? positionTicks)
+    {
+        var jobs = GetSessionJobs(deviceId, playSessionId);
+        if (jobs.All(job => job.CachedRun is null))
+        {
+            // Playback may have been served from the cache entirely
+            _transcodeCache.EndSession(playSessionId, positionTicks, true);
+        }
+
+        return Task.WhenAll(jobs.Select(job => job.CachedRun is null
+            ? KillTranscodingJob(job, false, _ => true)
+            : ReleaseCachedJob(job, positionTicks, true)));
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<TranscodingJob> GetCachedJobs()
+    {
+        lock (_activeTranscodingJobs)
+        {
+            return _activeTranscodingJobs.Where(j => j.CachedRun is not null && !j.HasExited).ToArray();
+        }
+    }
+
+    /// <inheritdoc />
+    public bool HasForegroundVideoEncode()
+    {
+        lock (_activeTranscodingJobs)
+        {
+            return Volatile.Read(ref _startingForegroundEncodes) > 0
+                || _activeTranscodingJobs.Any(j => j.IsVideoEncode && !j.IsBackground && !j.HasExited);
+        }
+    }
+
+    /// <inheritdoc />
+    public void AdoptCachedJob(CachedTranscodeRun run, string playSessionId, string? deviceId)
+    {
+        TranscodingJob? job;
+        lock (_activeTranscodingJobs)
+        {
+            job = _activeTranscodingJobs.FirstOrDefault(j => j.CachedRun == run && !j.HasExited);
+            if (job is null
+                || (!job.IsBackground && !string.Equals(job.PlaySessionId, playSessionId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            job.PlaySessionId = playSessionId;
+            job.DeviceId = deviceId;
+            job.IsBackground = false;
+        }
+
+        PingTimer(job, true);
+    }
+
+    /// <inheritdoc />
+    public Task StopCachedJobs(Func<TranscodingJob, bool> predicate)
+        => Task.WhenAll(GetCachedJobs().Where(predicate).Select(StopCachedJob));
+
+    /// <summary>
+    /// Hands a cached job over to another play session reading from it, or lets it continue in the background.
+    /// </summary>
+    private async Task ReleaseCachedJob(TranscodingJob job, long? positionTicks, bool explicitStop)
+    {
+        var run = job.CachedRun!;
+        var playSessionId = job.PlaySessionId;
+        if (playSessionId is not null)
+        {
+            _transcodeCache.EndSession(playSessionId, positionTicks, explicitStop);
+        }
+
+        var other = _transcodeCache.GetOtherSession(run, playSessionId);
+        lock (_activeTranscodingJobs)
+        {
+            job.PlaySessionId = other?.PlaySessionId;
+            job.DeviceId = other?.DeviceId;
+            job.IsBackground = other is null;
+        }
+
+        if (other is not null)
+        {
+            PingTimer(job, true);
+            return;
+        }
+
+        job.StopKillTimer();
+        if (run.Entry!.PendingFrom is null)
+        {
+            await StopCachedJob(job).ConfigureAwait(false);
+            return;
+        }
+
+        _logger.LogInformation("Continuing transcode of {Path} in the background", job.MediaSource?.Path);
+    }
+
+    private Task StopUnlessShared(TranscodingJob job)
+    {
+        if (_transcodeCache.GetOtherSession(job.CachedRun!, job.PlaySessionId) is not { } other)
+        {
+            return StopCachedJob(job);
+        }
+
+        lock (_activeTranscodingJobs)
+        {
+            job.PlaySessionId = other.PlaySessionId;
+            job.DeviceId = other.DeviceId;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task StopCachedJob(TranscodingJob job)
+    {
+        await KillTranscodingJob(job, false, _ => false).ConfigureAwait(false);
+
+        // The run is completed by the exit handler, which may still be underway
+        for (var i = 0; i < 50 && !job.CachedRun!.IsFinished; i++)
+        {
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+    }
+
+    private List<TranscodingJob> GetSessionJobs(string deviceId, string? playSessionId)
+    {
         var jobs = new List<TranscodingJob>();
 
         lock (_activeTranscodingJobs)
         {
             // This is really only needed for HLS.
             // Progressive streams can stop on their own reliably.
-            jobs.AddRange(_activeTranscodingJobs.Where(j => string.IsNullOrWhiteSpace(playSessionId)
+            jobs.AddRange(_activeTranscodingJobs.Where(j => !j.IsBackground && (string.IsNullOrWhiteSpace(playSessionId)
                 ? string.Equals(deviceId, j.DeviceId, StringComparison.OrdinalIgnoreCase)
-                : string.Equals(playSessionId, j.PlaySessionId, StringComparison.OrdinalIgnoreCase)));
+                : string.Equals(playSessionId, j.PlaySessionId, StringComparison.OrdinalIgnoreCase))));
         }
 
-        return Task.WhenAll(GetKillJobs());
-
-        IEnumerable<Task> GetKillJobs()
-        {
-            foreach (var job in jobs)
-            {
-                yield return KillTranscodingJob(job, false, deleteFiles);
-            }
-        }
+        return jobs;
     }
 
     private async Task KillTranscodingJob(TranscodingJob job, bool closeLiveStream, Func<string, bool> delete)
@@ -339,9 +479,10 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             job.BitRate = bitRate;
         }
 
-        var deviceId = state.Request.DeviceId;
+        // A cached job can be taken over by another device
+        var deviceId = job?.CachedRun is null ? state.Request.DeviceId : job.DeviceId;
 
-        if (!string.IsNullOrWhiteSpace(deviceId))
+        if (job?.IsBackground != true && !string.IsNullOrWhiteSpace(deviceId))
         {
             var audioCodec = state.ActualOutputAudioCodec;
             var videoCodec = state.ActualOutputVideoCodec;
@@ -376,12 +517,39 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         CancellationTokenSource cancellationTokenSource,
         string? workingDirectory = null)
     {
+        if (state.IsBackground || state.VideoRequest is null || EncodingHelper.IsCopyCodec(state.OutputVideoCodec))
+        {
+            return await StartFfMpegInternal(state, outputPath, commandLineArguments, userId, transcodingJobType, cancellationTokenSource, workingDirectory).ConfigureAwait(false);
+        }
+
+        // It takes a while until there is a job, as background work has to be stopped first. Keep that from being resumed.
+        Interlocked.Increment(ref _startingForegroundEncodes);
+        try
+        {
+            return await StartFfMpegInternal(state, outputPath, commandLineArguments, userId, transcodingJobType, cancellationTokenSource, workingDirectory).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _startingForegroundEncodes);
+        }
+    }
+
+    private async Task<TranscodingJob> StartFfMpegInternal(
+        StreamState state,
+        string outputPath,
+        string commandLineArguments,
+        Guid userId,
+        TranscodingJobType transcodingJobType,
+        CancellationTokenSource cancellationTokenSource,
+        string? workingDirectory)
+    {
         var directory = Path.GetDirectoryName(outputPath) ?? throw new ArgumentException($"Provided path ({outputPath}) is not valid.", nameof(outputPath));
         Directory.CreateDirectory(directory);
 
         await AcquireResources(state, cancellationTokenSource).ConfigureAwait(false);
 
-        if (state.VideoRequest is not null && !EncodingHelper.IsCopyCodec(state.OutputVideoCodec))
+        var isVideoEncode = state.VideoRequest is not null && !EncodingHelper.IsCopyCodec(state.OutputVideoCodec);
+        if (isVideoEncode)
         {
             var user = userId.IsEmpty() ? null : _userManager.GetUserById(userId);
             if (user is not null && !user.HasPermission(PermissionKind.EnableVideoPlaybackTranscoding))
@@ -393,6 +561,12 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         }
 
         ArgumentException.ThrowIfNullOrEmpty(_mediaEncoder.EncoderPath);
+
+        if (isVideoEncode && !state.IsBackground)
+        {
+            // Clients that are waiting come first. The background work is resumed later.
+            await StopCachedJobs(j => j.IsBackground).ConfigureAwait(false);
+        }
 
         // If subtitles get burned in fonts may need to be extracted from the media file
         if (state.SubtitleStream is not null && (state.SubtitleDeliveryMethod == SubtitleDeliveryMethod.Encode || state.BaseRequest.AlwaysBurnInSubtitleWhenTranscoding))
@@ -541,7 +715,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
     private void StartThrottler(StreamState state, TranscodingJob transcodingJob)
     {
-        if (EnableThrottling(state)
+        if (transcodingJob.CachedRun is null
+            && EnableThrottling(state)
             && (_mediaEncoder.IsPkeyPauseSupported
                 || _mediaEncoder.EncoderVersion <= _maxFFmpegCkeyPauseSupported))
         {
@@ -559,7 +734,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
     private void StartSegmentCleaner(StreamState state, TranscodingJob transcodingJob)
     {
-        if (EnableSegmentCleaning(state))
+        if (transcodingJob.CachedRun is null && EnableSegmentCleaning(state))
         {
             transcodingJob.TranscodingSegmentCleaner = new TranscodingSegmentCleaner(transcodingJob, _loggerFactory.CreateLogger<TranscodingSegmentCleaner>(), _serverConfigurationManager, _fileSystem, _mediaEncoder, state.SegmentLength);
             transcodingJob.TranscodingSegmentCleaner.Start();
@@ -597,7 +772,10 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
                 Id = transcodingJobId,
                 PlaySessionId = playSessionId,
                 LiveStreamId = liveStreamId,
-                MediaSource = state.MediaSource
+                MediaSource = state.MediaSource,
+                CachedRun = state.CachedRun,
+                IsBackground = state.IsBackground,
+                IsVideoEncode = state.VideoRequest is not null && !EncodingHelper.IsCopyCodec(state.OutputVideoCodec)
             };
 
             _activeTranscodingJobs.Add(job);
@@ -654,6 +832,20 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         else
         {
             _logger.LogError("FFmpeg exited with code {0}", process.ExitCode);
+        }
+
+        if (job.CachedRun is not null)
+        {
+            _transcodeCache.CompleteRun(job.CachedRun, process.ExitCode == 0 && !job.IsStopRequested);
+            if (job.IsBackground && process.ExitCode != 0 && !job.IsStopRequested)
+            {
+                _transcodeCache.ReportFailure(job.CachedRun.Entry!);
+            }
+
+            lock (_activeTranscodingJobs)
+            {
+                _activeTranscodingJobs.Remove(job);
+            }
         }
 
         job.Dispose();
@@ -722,8 +914,14 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             return;
         }
 
+        var cachePrefix = _transcodeCache.RootPath + Path.DirectorySeparatorChar;
         foreach (var file in _fileSystem.GetFilePaths(path, true))
         {
+            if (Path.GetFullPath(file).StartsWith(cachePrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             try
             {
                 _fileSystem.DeleteFile(file);

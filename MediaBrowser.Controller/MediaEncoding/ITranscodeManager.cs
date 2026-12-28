@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Streaming;
@@ -41,6 +42,42 @@ public interface ITranscodeManager
     /// <param name="deleteFiles">The delete files.</param>
     /// <returns>Task.</returns>
     public Task KillTranscodingJobs(string deviceId, string? playSessionId, Func<string, bool> deleteFiles);
+
+    /// <summary>
+    /// Handles the end of playback. Cached transcodes continue in the background, others are killed and deleted.
+    /// </summary>
+    /// <param name="deviceId">The device id.</param>
+    /// <param name="playSessionId">The play session id.</param>
+    /// <param name="positionTicks">The playback position, if known.</param>
+    /// <returns>Task.</returns>
+    public Task OnPlaybackStopped(string deviceId, string playSessionId, long? positionTicks);
+
+    /// <summary>
+    /// Gets the active transcoding jobs whose output is cached.
+    /// </summary>
+    /// <returns>The jobs.</returns>
+    public IReadOnlyList<TranscodingJob> GetCachedJobs();
+
+    /// <summary>
+    /// Gets a value indicating whether a client is currently waiting for video to be encoded.
+    /// </summary>
+    /// <returns><c>true</c> if there is such a job.</returns>
+    public bool HasForegroundVideoEncode();
+
+    /// <summary>
+    /// Assigns a background job to a play session, if it isn't used by another one.
+    /// </summary>
+    /// <param name="run">The run the job writes to.</param>
+    /// <param name="playSessionId">The play session id.</param>
+    /// <param name="deviceId">The device id.</param>
+    public void AdoptCachedJob(CachedTranscodeRun run, string playSessionId, string? deviceId);
+
+    /// <summary>
+    /// Stops jobs whose output is cached. Complete segments are kept.
+    /// </summary>
+    /// <param name="predicate">Selects the jobs to stop.</param>
+    /// <returns>A task that completes once the jobs are gone.</returns>
+    public Task StopCachedJobs(Func<TranscodingJob, bool> predicate);
 
     /// <summary>
     /// Report the transcoding progress to the session manager.

@@ -56,18 +56,66 @@ public static class StreamingHelpers
         CancellationToken cancellationToken)
     {
         var httpRequest = httpContext.Request;
-        if (!string.IsNullOrWhiteSpace(streamingRequest.Params))
-        {
-            ParseParams(streamingRequest);
-        }
-
-        streamingRequest.StreamOptions = ParseStreamOptions(httpRequest.Query);
         if (httpRequest.Path.Value is null)
         {
             throw new ResourceNotFoundException(nameof(httpRequest.Path));
         }
 
-        var url = httpRequest.Path.Value.AsSpan().RightPart('.').ToString();
+        streamingRequest.StreamOptions = ParseStreamOptions(httpRequest.Query);
+        return await GetStreamingState(
+            streamingRequest,
+            httpRequest.Path.Value,
+            httpRequest.Headers[HeaderNames.UserAgent],
+            httpContext.User.GetUserId(),
+            mediaSourceManager,
+            userManager,
+            libraryManager,
+            serverConfigurationManager,
+            mediaEncoder,
+            encodingHelper,
+            transcodeManager,
+            transcodingJobType,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Gets the current streaming state without an HTTP request.
+    /// </summary>
+    /// <param name="streamingRequest">The <see cref="StreamingRequestDto"/>, including its stream options.</param>
+    /// <param name="requestPath">The requested path. Only its extension is relevant.</param>
+    /// <param name="userAgent">The user agent.</param>
+    /// <param name="userId">The user id.</param>
+    /// <param name="mediaSourceManager">Instance of the <see cref="IMediaSourceManager"/> interface.</param>
+    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface.</param>
+    /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
+    /// <param name="serverConfigurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="mediaEncoder">Instance of the <see cref="IMediaEncoder"/> interface.</param>
+    /// <param name="encodingHelper">Instance of <see cref="EncodingHelper"/>.</param>
+    /// <param name="transcodeManager">Instance of the <see cref="ITranscodeManager"/> interface.</param>
+    /// <param name="transcodingJobType">The <see cref="TranscodingJobType"/>.</param>
+    /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
+    /// <returns>A <see cref="Task"/> containing the current <see cref="StreamState"/>.</returns>
+    public static async Task<StreamState> GetStreamingState(
+        StreamingRequestDto streamingRequest,
+        string requestPath,
+        string? userAgent,
+        Guid userId,
+        IMediaSourceManager mediaSourceManager,
+        IUserManager userManager,
+        ILibraryManager libraryManager,
+        IServerConfigurationManager serverConfigurationManager,
+        IMediaEncoder mediaEncoder,
+        EncodingHelper encodingHelper,
+        ITranscodeManager transcodeManager,
+        TranscodingJobType transcodingJobType,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(streamingRequest.Params))
+        {
+            ParseParams(streamingRequest);
+        }
+
+        var url = requestPath.AsSpan().RightPart('.').ToString();
 
         if (string.IsNullOrEmpty(streamingRequest.AudioCodec))
         {
@@ -78,10 +126,9 @@ public static class StreamingHelpers
         {
             Request = streamingRequest,
             RequestedUrl = url,
-            UserAgent = httpRequest.Headers[HeaderNames.UserAgent]
+            UserAgent = userAgent
         };
 
-        var userId = httpContext.User.GetUserId();
         if (!userId.IsEmpty())
         {
             state.User = userManager.GetUserById(userId);
@@ -264,11 +311,31 @@ public static class StreamingHelpers
     }
 
     /// <summary>
+    /// Gets the length of the segments in the playlist of a stream.
+    /// </summary>
+    /// <param name="state">The current <see cref="StreamState"/>.</param>
+    /// <returns>The length in milliseconds.</returns>
+    internal static int GetSegmentLengthMs(StreamState state)
+    {
+        double fps = state.TargetFramerate ?? 0.0f;
+        int segmentLength = state.SegmentLength * 1000;
+
+        // If video is transcoded and framerate is fractional (i.e. 23.976), we need to slightly adjust segment length
+        if (!EncodingHelper.IsCopyCodec(state.OutputVideoCodec) && Math.Abs(fps - Math.Floor(fps + 0.001f)) > 0.001)
+        {
+            double nearestIntFramerate = Math.Ceiling(fps);
+            segmentLength = (int)Math.Ceiling(segmentLength * (nearestIntFramerate / fps));
+        }
+
+        return segmentLength;
+    }
+
+    /// <summary>
     /// Parses query parameters as StreamOptions.
     /// </summary>
     /// <param name="queryString">The query string.</param>
     /// <returns>A <see cref="Dictionary{String,String}"/> containing the stream options.</returns>
-    private static Dictionary<string, string?> ParseStreamOptions(IQueryCollection queryString)
+    internal static Dictionary<string, string?> ParseStreamOptions(IQueryCollection queryString)
     {
         Dictionary<string, string?> streamOptions = new Dictionary<string, string?>();
         foreach (var param in queryString)
