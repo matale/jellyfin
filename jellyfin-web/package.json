@@ -145,6 +145,9 @@
     "sass-embedded": "1.107.0"
   },
   "overrides": {
+    "@mapbox/node-pre-gyp": {
+      "tar": "8.1.12"
+    },
     "epubjs": {
       "@xmldom/xmldom": "0.8.15"
     }
