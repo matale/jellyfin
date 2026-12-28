@@ -1,0 +1,26 @@
+# npm
+dist
+web
+node_modules
+
+# test coverage
+coverage
+
+# config
+config.json
+
+# ide
+.idea
+.vs
+
+# vim
+*.sw?
+
+# direnv
+.direnv/
+
+# environment related
+.envrc
+
+# the server's Backup*/ rule matches these on case-insensitive file systems
+!backups/
